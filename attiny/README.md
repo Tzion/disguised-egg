@@ -127,7 +127,13 @@ The current fuse values are `lfuse=0xE2 hfuse=0xDF efuse=0xFF` (set in
 
 Both are safe in `0xDF`. Never change hfuse without checking these bits stay put.
 
-## Firmware (`src/color_drift.cpp`)
+## Firmware
+
+| File | What |
+|---|---|
+| `src/main.cpp` | LED pins per chip, HSV→RGB output, `setup()`, `loop()`, quiet window + sleep, startup blink |
+| `src/animations.cpp` | hue walk, burst, heartbeat, and their tuning constants |
+| `src/rtc.cpp` | bit-banged I²C read of the DS3231 |
 
 **Startup:** seed `random()` from the RTC time, then blink red to show RTC
 status. Valid read: `(seconds % 10) * 2 + 1` short blinks. Invalid: 4 long
@@ -137,7 +143,8 @@ blinks.
 1. **Quiet window:** LEDs are off from 08:10 to 22:00 RTC time. That's
    07:10–21:00 in Spain, because the RTC holds Israel time. If the RTC read is
    invalid (no ACK, garbage, dead coin cell), the egg **stays on**. Lit by day
-   is acceptable; dark at night is not.
+   is acceptable; dark at night is not. While quiet, the chip sleeps (a few µA)
+   and the watchdog wakes it every ~8 s to recheck.
 2. **Hue random walk:** steps around the HSV hue wheel toward random targets at
    random speeds. Every 3–24 walks, `WalkBounds` picks new ranges for speed,
    saturation and brightness. It uses HSV because random walks on R/G/B
@@ -150,7 +157,7 @@ Step delays count loop iterations, not ms. They need `long` because `int` is
 
 ## Simulator (`sim/`)
 
-`sim/main.cpp` compiles the real `src/color_drift.cpp` on your computer, using
+`sim/main.cpp` compiles the real `src/*.cpp` firmware on your computer, using
 Arduino stubs from `sim/Arduino.h` and no RTC. It prints HSV/RGB values as the
 colors change. The ATtiny has no serial port, so use the simulator for tuning.
 
@@ -161,7 +168,7 @@ cd sim && g++ -std=c++17 -O2 -I. main.cpp -o sim && ./sim
 ## ATtiny84
 
 `-e attiny84` builds LEDs only (`-DNO_RTC`, so the egg is always on). The pin
-map is in `color_drift.cpp`. Last known state: red and blue worked, **green
+map is in `src/main.cpp`. Last known state: red and blue worked, **green
 didn't**. It's not recorded whether that was fixed.
 
 ## Power

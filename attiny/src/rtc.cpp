@@ -13,7 +13,7 @@
 
 #ifdef NO_RTC
 // LED-only builds (e.g. ATtiny84 env) skip the real RTC. These stubs return
-// "invalid" so all fail-open paths in color_drift.cpp work unchanged:
+// "invalid" so all fail-open paths in main.cpp work unchanged:
 // inQuietWindow returns false, rtcSanityGesture takes its invalid branch.
 void rtcInit() {}
 Time readRtc() { return Time{}; }   // zero-initialised; valid = false

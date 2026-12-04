@@ -3,18 +3,19 @@
 // Build & run (from this folder):
 //     g++ -std=c++17 -O2 -I. main.cpp -o sim && ./sim
 //
-// Compiles the REAL firmware (../src/color_drift.cpp) against the stubs in
+// Compiles the REAL firmware (../src/*.cpp) against the stubs in
 // ./Arduino.h — no copying. Edit the firmware, rebuild, run.
 // RTC is stubbed as "no RTC" (NO_RTC), so the quiet window never triggers.
 
-#define __AVR_ATtiny85__   // select the ATtiny85 pin map in color_drift.cpp
+#define __AVR_ATtiny85__   // select the ATtiny85 pin map in main.cpp
 #define NO_RTC             // use rtc.cpp's stub readRtc() (returns invalid)
 
 #include <iomanip>
 #include <iostream>
 
 #include "../src/rtc.cpp"
-#include "../src/color_drift.cpp"
+#include "../src/animations.cpp"
+#include "../src/main.cpp"
 
 // Print one row every N color writes (one write = R, G, B all set).
 constexpr long PRINT_EVERY_N = 10;
