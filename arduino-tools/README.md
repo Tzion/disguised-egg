@@ -14,44 +14,14 @@ pio run -e <env> -t upload          # flash that role onto the Nano
 pio device monitor -b 9600          # for rtc_reader only — view the time stream
 ```
 
-## Wiring (Nano as ISP) — to ATtiny85
+## Nano as ISP
 
-This is the wiring used when the Nano has `isp_firmware` loaded and is being
-used to flash code onto an ATtiny85.
+The Nano-to-ATtiny wiring, and the safety checks before powering, are in
+[`../attiny/README.md` → Development](../attiny/README.md#development-nano-attached).
 
-```
-   ARDUINO NANO                       ATtiny85 (top view, notch on left)
-   ┌────────────┐                   ┌─────────┐
-   │         5V ├──────────────────►│8  VCC   │
-   │        GND ├──────────────────►│4  GND   │
-   │            │                   │         │
-   │       D10  ├──────────────────►│1  RESET │
-   │  D11  MOSI ├──────────────────►│5  PB0   │
-   │  D12  MISO |◄-─────────────────┤6  PB1   │
-   │  D13  SCK  ├──────────────────►│7  PB2   │
-   │            │                   │         │
-   │ RESET ──┤(+)10µF(-)├── GND     │  pin 2,3 leave open
-   └────────────┘                   └─────────┘
-```
+### RESET capacitor
 
-| Nano | ATtiny85 pin | Function |
-|---|---|---|
-| 5V | 8 | VCC |
-| GND | 4 | GND |
-| D10 | 1 | RESET |
-| D11 | 5 | MOSI |
-| D12 | 6 | MISO |
-| D13 | 7 | SCK |
-
-### ⚠️ Things that kill the chip — verify before powering
-
-1. **VCC/GND reversal** is the #1 ATtiny killer. Pin 8 is VCC, pin 4 is GND —
-   diagonally opposite. The notch on the chip marks the pin-1 end. Count pins
-   from the right end and you'll fry it in under a second.
-2. **5 V only** — never feed Vin or anything >5.5 V into pin 8.
-3. **No load > 20 mA per pin** — drive LEDs through a resistor (≥220 Ω).
-
-### The 10 µF capacitor between Nano RESET and GND
+A 10 µF capacitor between Nano RESET and GND.
 
 Required when the Nano is being used as ISP; **must be removed** when you flash
 a new sketch onto the Nano itself.
@@ -74,5 +44,3 @@ For `rtc_reader`:
 | GND | GND | |
 | A4  | SDA | I²C data |
 | A5  | SCL | I²C clock |
-
-A coin cell on the DS3231 module keeps time when the Nano is unpowered.

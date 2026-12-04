@@ -1,8 +1,7 @@
 # ATtiny85
 
-Code that runs on the ATtiny85 chip. Programmed via the Arduino Nano running ArduinoISP
-firmware — for the wiring between Nano and ATtiny and the cap rule, see
-[`../arduino-tools/README.md#wiring-nano-as-isp--to-attiny85`](../arduino-tools/README.md#wiring-nano-as-isp--to-attiny85).
+Code that runs on the ATtiny85 chip, programmed through an Arduino Nano running
+ArduinoISP.
 
 ## Pinout
 
@@ -21,25 +20,67 @@ Numbers on the **outside** are physical pin numbers (1–8 on the chip).
 Numbers in **parentheses** are Arduino code-pin numbers (what you pass to
 `pinMode`, `digitalWrite`, `analogWrite`).
 
-## Pin reference
-
-| Physical | Code | PWM | ISP role | Notes |
+| Physical | Code | PWM | ISP role | Used for |
 |---:|:---:|:---:|---|---|
 | 1 | 5 | — | **RESET** | Don't use as I/O. Held low during programming. |
-| 2 | 3 | — | — | General-purpose I/O. No hardware PWM. |
-| 3 | 4 | ✓ | — | General-purpose I/O. Hardware PWM (OC1B). |
+| 2 | 3 | — | — | RTC SDA |
+| 3 | 4 | ✓ | — | Blue LED (OC1B) |
 | 4 | — | — | — | **GND** |
-| 5 | 0 | ✓ | **MOSI** | Hardware PWM (OC0A). Used by ISP — LEDs here flicker during upload. |
-| 6 | 1 | ✓ | **MISO** | Hardware PWM (OC0B). Used by ISP. |
-| 7 | 2 | — | **SCK** | No hardware PWM. Used by ISP. |
+| 5 | 0 | ✓ | **MOSI** | Red LED (OC0A) |
+| 6 | 1 | ✓ | **MISO** | Green LED (OC0B) |
+| 7 | 2 | — | **SCK** | RTC SCL |
 | 8 | — | — | — | **VCC** (2.7–5.5 V) |
 
-PWM-capable pins (work with `analogWrite`): **0, 1, 4**.
+The only PWM pins (`analogWrite`) are **0, 1, 4**, and the LED needs all three.
+LEDs on the ISP pins flicker during uploads, because avrdude drives those lines.
 
-## Wiring — DS3231 RTC (software I²C)
+## Wiring
 
-We can't use hardware I²C (USI) because it puts SDA on PB0, which is the red LED.
-Bit-banged on PB2/PB3 keeps the LED pins free. See `src/rtc.cpp`.
+### Development (Nano attached)
+
+During development everything stays on the breadboard. The Nano programs the
+ATtiny and powers it from USB. After an upload ArduinoISP releases its lines,
+so the ATtiny runs the new code without unplugging anything.
+
+```
+  NANO (ArduinoISP)        ATtiny85
+  5V    ──────────────── 8  VCC  ─────────── DS3231 VCC
+  GND   ──────────────── 4  GND  ─────────── DS3231 GND, LED common leg
+  D10   ──────────────── 1  RESET
+  D11   ──────────────── 5  PB0  ──[220Ω]─── LED red
+  D12   ──────────────── 6  PB1  ──[220Ω]─── LED green
+  D13   ──────────────── 7  PB2  ─────────── DS3231 SCL   ⚠ unplug during upload
+                         2  PB3  ─────────── DS3231 SDA
+                         3  PB4  ──[220Ω]─── LED blue
+  RESET ──┤(+)10µF(−)├── GND
+```
+
+⚠️ **Check before powering:**
+- **VCC/GND reversal** is the #1 ATtiny killer. Pin 8 is VCC, pin 4 is GND,
+  diagonally opposite. The notch marks the pin-1 end. Count from the wrong
+  end and the chip fries in under a second.
+- **5 V only.** Never feed Vin or anything above 5.5 V into pin 8.
+- **No battery while the Nano is connected.** Two supplies on VCC fight each
+  other. Use either the Nano's 5V or the battery, never both.
+
+The LEDs can stay connected during uploads; they just flicker. Unplug the RTC's
+SCL for each upload (see [Build & upload](#build--upload)). For when the 10 µF
+cap goes in and comes out, see
+[RESET capacitor](../arduino-tools/README.md#reset-capacitor).
+
+### Deployed (battery)
+
+Disconnect the Nano. The battery goes `+` to pin 8 (VCC) and `−`
+to pin 4 (GND). The LED and RTC wiring stays the same.
+
+### Parts
+
+**RGB LED:** each color pin goes through a resistor to the LED, and the common
+leg goes to GND (the code assumes HIGH = on). Limit: about 20 mA per pin and
+40 mA total, so use ≥220 Ω resistors.
+
+**DS3231 RTC (software I²C):** hardware I²C (USI) would put SDA on PB0, which
+is the red LED. So `src/rtc.cpp` bit-bangs I²C on PB2/PB3 instead.
 
 | ATtiny pin | DS3231 pin | |
 |---|---|---|
@@ -49,40 +90,29 @@ Bit-banged on PB2/PB3 keeps the LED pins free. See `src/rtc.cpp`.
 | GND | GND | |
 
 DS3231 mini boards have built-in 4.7 kΩ pull-ups on SDA/SCL — no external
-resistors needed. Coin cell keeps time when the ATtiny is unpowered.
-
-### ⚠️ SCL conflicts with ISP SCK during upload
-
-**PB2 is both** the I²C `SCL` line AND the ISP programming `SCK` line. The
-DS3231's 4.7 kΩ pull-up on SCL loads the SCK signal during ISP, slows the
-edges, and causes intermittent `invalid device signature` errors.
-
-**Before every ATtiny upload, disconnect the DS3231's SCL wire** (or just kill
-the DS3231's VCC, which disables its pull-ups). Reconnect after upload.
-
-## Notes
-
-- Max ~20 mA per pin (safe), ~40 mA per port total. Drive LEDs through ≥220 Ω resistors.
-- Pins 0/1/2 work as normal I/O when not programming, but anything wired there will
-  toggle briefly during code uploads (since avrdude drives the SPI lines).
+resistors needed. Coin cell keeps time when the ATtiny is unpowered. The ATtiny
+only reads the time. Set it from the Nano (`rtc_reader` in `../arduino-tools/`).
 
 ## Build & upload
 
 **Prerequisite**: the Nano must already have ArduinoISP flashed onto it.
 See [`../arduino-tools/`](../arduino-tools/) (env: `isp_firmware`) for that.
 
-**Fresh ATtiny85** (once per chip):
-
 ```bash
-pio run -e attiny85 -t fuses     # burn fuses: internal 8 MHz, CKDIV8 off, RESET+SPI enabled
+pio run -e attiny85 -t fuses     # once per new chip: internal 8 MHz, CKDIV8 off, RESET+SPI enabled
 pio run -e attiny85 -t upload    # flash the sketch
 ```
 
-**Subsequent uploads** (same chip):
+### ⚠️ Disconnect RTC SCL before every upload
 
-```bash
-pio run -e attiny85 -t upload
-```
+**PB2 is both** the I²C `SCL` line AND the ISP programming `SCK` line. The
+DS3231's 4.7 kΩ pull-up on SCL loads the SCK signal during ISP, slows the
+edges, and causes intermittent `invalid device signature` errors.
+
+Disconnect the DS3231's SCL wire (or just kill the DS3231's VCC, which
+disables its pull-ups), and reconnect after the upload. If it still fails,
+check the [RESET capacitor](../arduino-tools/README.md#reset-capacitor), reset
+the Nano and retry.
 
 ### ⚠️ Fuses — don't touch `hfuse` bits 5 or 7
 
@@ -94,3 +124,45 @@ The current fuse values are `lfuse=0xE2 hfuse=0xDF efuse=0xFF` (set in
 - **`SPIEN` (bit 5)** — setting it disables SPI programming. Same recovery.
 
 Both are safe in `0xDF`. Never change hfuse without checking these bits stay put.
+
+## Firmware (`src/color_drift.cpp`)
+
+**Startup:** seed `random()` from the RTC time, then blink red to show RTC
+status. Valid read: `(seconds % 10) * 2 + 1` short blinks. Invalid: 4 long
+blinks.
+
+**Loop:**
+1. **Quiet window:** LEDs are off from 08:10 to 22:00 RTC time. That's
+   07:10–21:00 in Spain, because the RTC holds Israel time. If the RTC read is
+   invalid (no ACK, garbage, dead coin cell), the egg **stays on**. Lit by day
+   is acceptable; dark at night is not.
+2. **Hue random walk:** steps around the HSV hue wheel toward random targets at
+   random speeds. Every 3–24 walks, `WalkBounds` picks new ranges for speed,
+   saturation and brightness. It uses HSV because random walks on R/G/B
+   separately give muddy colors (`rgbRandomWalk()` is kept, unused).
+3. **Gestures:** `burst()` 13% of the time, rapid flashes for up to 3 s.
+   `heartbeat()` 21%, a soft red-pink pulse for 5–30 s.
+
+Step delays count loop iterations, not ms. They need `long` because `int` is
+16-bit on AVR.
+
+## Simulator (`sim/`)
+
+`sim/main.cpp` compiles the real `src/color_drift.cpp` on your computer, using
+Arduino stubs from `sim/Arduino.h` and no RTC. It prints HSV/RGB values as the
+colors change. The ATtiny has no serial port, so use the simulator for tuning.
+
+```bash
+cd sim && g++ -std=c++17 -O2 -I. main.cpp -o sim && ./sim
+```
+
+## ATtiny84
+
+`-e attiny84` builds LEDs only (`-DNO_RTC`, so the egg is always on). The pin
+map is in `color_drift.cpp`. Last known state: red and blue worked, **green
+didn't**. It's not recorded whether that was fixed.
+
+## Power
+
+ATtiny85 + RGB LED at full brightness: about 44 h, from 4.17 V to a 3.16 V
+cutoff (`../esp32/power-consumption-test.txt`).
