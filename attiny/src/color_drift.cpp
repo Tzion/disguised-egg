@@ -1,5 +1,9 @@
 #include <Arduino.h>
 #include "rtc.h"
+#ifdef __AVR__
+#include <avr/sleep.h>
+#include <avr/wdt.h>
+#endif
 
 #if defined(__AVR_ATtiny85__)
 const uint8_t RED_PIN = 0;   // PB0, physical pin 5 (also MOSI — flickers during upload)
@@ -92,6 +96,32 @@ static bool inQuietWindow()
     int minOfDay = t.h * 60 + t.m;
     return minOfDay >= QUIET_START_MIN_OF_DAY && minOfDay < QUIET_END_MIN_OF_DAY;
 }
+
+#ifdef __AVR__
+#ifndef WDTCSR
+#define WDTCSR WDTCR   // ATtiny85 name for the watchdog control register
+#endif
+
+ISR(WDT_vect) {}   // watchdog only wakes the chip — no reset
+
+// Power-down sleep for ~8 s (a few µA instead of ~4 mA busy-waiting).
+static void sleep8s()
+{
+    ADCSRA &= ~_BV(ADEN);                       // ADC is unused; it draws current in sleep
+    cli();
+    MCUSR &= ~_BV(WDRF);                        // WDRF set would force reset mode
+    WDTCSR = _BV(WDCE) | _BV(WDE);              // unlock prescaler change
+    WDTCSR = _BV(WDIE) | _BV(WDP3) | _BV(WDP0); // interrupt mode, 8 s
+    set_sleep_mode(SLEEP_MODE_PWR_DOWN);
+    sleep_enable();
+    sei();
+    sleep_cpu();
+    sleep_disable();
+    wdt_disable();
+}
+#else
+static void sleep8s() { delay(8000); }   // host simulator
+#endif
 
 void rtcSanityGesture()
 {
@@ -353,7 +383,7 @@ void loop()
 {
     if (inQuietWindow()) {
         writeRgb(0, 0, 0);
-        delay(10000);   // recheck every 10 s
+        sleep8s();   // recheck every ~8 s
         return;
     }
 
