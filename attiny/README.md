@@ -48,10 +48,10 @@ so the ATtiny runs the new code without unplugging anything.
   GND   ──────────────── 4  GND  ─────────── DS3231 GND, LED common leg
   D10   ──────────────── 1  RESET
   D11   ──────────────── 5  PB0  ──[220Ω]─── LED red
-  D12   ──────────────── 6  PB1  ──[220Ω]─── LED green
+  D12   ──────────────── 6  PB1  ──[100Ω]─── LED green
   D13   ──────────────── 7  PB2  ─────────── DS3231 SCL   ⚠ unplug during upload
                          2  PB3  ─────────── DS3231 SDA
-                         3  PB4  ──[220Ω]─── LED blue
+                         3  PB4  ──[100Ω]─── LED blue
   RESET ──┤(+)10µF(−)├── GND
 ```
 
@@ -76,8 +76,10 @@ to pin 4 (GND). The LED and RTC wiring stays the same.
 ### Parts
 
 **RGB LED:** each color pin goes through a resistor to the LED, and the common
-leg goes to GND (the code assumes HIGH = on). Limit: about 20 mA per pin and
-40 mA total, so use ≥220 Ω resistors.
+leg goes to GND (the code assumes HIGH = on). Keep each pin at about 20 mA or
+less. Red gets **220 Ω** and green/blue get **100 Ω**: red drops only about 2 V,
+so it needs the bigger resistor to stay at ~14 mA at 5 V. Green and blue drop
+about 3 V and run ~20 mA at 5 V.
 
 **DS3231 RTC (software I²C):** hardware I²C (USI) would put SDA on PB0, which
 is the red LED. So `src/rtc.cpp` bit-bangs I²C on PB2/PB3 instead.
