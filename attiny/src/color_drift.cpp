@@ -18,8 +18,8 @@ const uint8_t BLUE_PIN = 5;  // PA5, physical pin 8 — OC1B PWM, also MISO (fli
 
 // Busy-wait iterations between ±1 hue steps. NOT milliseconds.
 // Need `long` because values above 32767 overflow AVR's 16-bit `int`.
-const long MIN_STEP_DELAY = 10000;
-const long MAX_STEP_DELAY = 70000;
+const long MIN_STEP_DELAY = 12900;
+const long MAX_STEP_DELAY = 83800;
 
 // HSV outer bounds. Each WalkBounds picks a sub-range inside these.
 const uint8_t MIN_SAT = 180;   // below this colors lose identity (look gray)
@@ -54,7 +54,6 @@ struct Hue {
     uint8_t target = 0;
     int8_t  direction = 1;
     long    stepDelay = 1000;
-    long    stepWaited = 0;
     uint8_t saturation = 255;
     uint8_t value = 255;
 };
@@ -125,9 +124,9 @@ void setup()
     rtcInit();
     delay(500); // bus settle
 
-    Time seed = readRtc();
-    if (seed.valid) {
-        randomSeed((long)seed.h * 3600 + (long)seed.m * 60 + seed.s);
+    Time now = readRtc();
+    if (now.valid) {
+        randomSeed((long)now.h * 3600 + (long)now.m * 60 + now.s);
     }
 
     rtcSanityGesture();
@@ -191,14 +190,13 @@ void pickNewWalkBounds()
     bounds.maxVal = max(valSample1, valSample2);
 }
 
-void hueRandomWalk(Hue &hue)
+void hueRandomWalk()
 {
     while (bounds.walksLeft > 0)
     {
         // Start a new walk: pick its target/direction/phase params
         hue.target     = random(256);
         hue.stepDelay  = random(bounds.minDelay, bounds.maxDelay);
-        hue.stepWaited = 0;
         hue.direction  = random(2) ? -1 : 1;
         hue.saturation = random(bounds.minSat, bounds.maxSat);
         hue.value      = random(bounds.minVal, bounds.maxVal);
@@ -206,20 +204,18 @@ void hueRandomWalk(Hue &hue)
         // Drift current → target one step at a time
         while (hue.current != hue.target)
         {
-            hue.stepWaited++;
-            if (hue.stepWaited >= hue.stepDelay)
-            {
-                hue.current += hue.direction;  // uint8_t wraps around the colour wheel
-                hue.stepWaited = 0;
+            // Busy-wait. The empty asm stops the compiler from removing the loop.
+            long waited = 0;
+            while (++waited < hue.stepDelay) __asm__ __volatile__("");
 
-                showHsv(hue.current, hue.saturation, hue.value);
-
-                // Abort session if we just entered the quiet window.
-                if (inQuietWindow()) return;
-            }
+            hue.current += hue.direction;  // uint8_t wraps around the colour wheel
+            showHsv(hue.current, hue.saturation, hue.value);
         }
 
         bounds.walksLeft--;
+
+        // Once per walk is enough — the quiet window has minute resolution.
+        if (inQuietWindow()) return;
     }
     pickNewWalkBounds();
 }
@@ -245,7 +241,7 @@ void burst()
 
 // Smoothly fade brightness (V) from fromV to toV over durationMs, holding
 // hue and saturation constant. Used by heartbeat() for gentle pulses.
-static void fadeV(uint8_t hue, uint8_t sat, uint8_t fromV, uint8_t toV, int durationMs)
+static void fadeV(uint8_t h, uint8_t sat, uint8_t fromV, uint8_t toV, int durationMs)
 {
     const int steps = 20;
     int stepMs = durationMs / steps;
@@ -253,7 +249,7 @@ static void fadeV(uint8_t hue, uint8_t sat, uint8_t fromV, uint8_t toV, int dura
 
     for (int i = 0; i <= steps; i++) {
         int v = (int)fromV + ((int)toV - (int)fromV) * i / steps;
-        showHsv(hue, sat, (uint8_t)v);
+        showHsv(h, sat, (uint8_t)v);
         delay(stepMs);
     }
 }
@@ -271,7 +267,7 @@ void heartbeat()
 
     int bpm     = random(MIN_HEARTBEAT_BPM, MAX_HEARTBEAT_BPM);
     int totalMs = random(MIN_HEARTBEAT_MS,  MAX_HEARTBEAT_MS);
-    uint8_t hue = random(HEARTBEAT_HUE_MIN, 256);
+    uint8_t h   = random(HEARTBEAT_HUE_MIN, 256);
     uint8_t sat = random(HEARTBEAT_SAT_MIN, HEARTBEAT_SAT_MAX);
 
     int beatPeriodMs = 60000 / bpm;
@@ -280,18 +276,18 @@ void heartbeat()
     if (numBeats < 1) numBeats = 1;
 
     // Settle at baseline before the first beat
-    showHsv(hue, sat, HEARTBEAT_BASELINE_V);
+    showHsv(h, sat, HEARTBEAT_BASELINE_V);
 
     for (int i = 0; i < numBeats; i++) {
         // LUB
-        fadeV(hue, sat, HEARTBEAT_BASELINE_V, LUB_PEAK, RISE_MS);
-        fadeV(hue, sat, LUB_PEAK, HEARTBEAT_BASELINE_V, FALL_MS);
+        fadeV(h, sat, HEARTBEAT_BASELINE_V, LUB_PEAK, RISE_MS);
+        fadeV(h, sat, LUB_PEAK, HEARTBEAT_BASELINE_V, FALL_MS);
 
         delay(GAP_MS);
 
         // DUB
-        fadeV(hue, sat, HEARTBEAT_BASELINE_V, DUB_PEAK, RISE_MS);
-        fadeV(hue, sat, DUB_PEAK, HEARTBEAT_BASELINE_V, FALL_MS);
+        fadeV(h, sat, HEARTBEAT_BASELINE_V, DUB_PEAK, RISE_MS);
+        fadeV(h, sat, DUB_PEAK, HEARTBEAT_BASELINE_V, FALL_MS);
 
         if (restMs > 0) delay(restMs);
     }
@@ -299,7 +295,7 @@ void heartbeat()
 
 // ─── Alternative algorithm: independent random walks in raw RGB space ─────
 // Not invoked from loop() — keep here for comparison / quick switch-over.
-// To use: replace hueRandomWalk(hue) in loop() with three rgbRandomWalk calls.
+// To use: replace hueRandomWalk() in loop() with three rgbRandomWalk calls.
 
 struct Color {
     uint8_t pin;
@@ -361,7 +357,7 @@ void loop()
         return;
     }
 
-    hueRandomWalk(hue);
+    hueRandomWalk();
     if (random(100) < 13) burst();
     if (random(100) < 21) heartbeat();
 }
