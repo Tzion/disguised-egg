@@ -16,7 +16,7 @@ const uint8_t BLUE_PIN = 5;  // PA5, physical pin 8 — OC1B PWM, also MISO (fli
 #endif
 
 
-// loop() iterations between ±1 steps. NOT milliseconds.
+// Busy-wait iterations between ±1 hue steps. NOT milliseconds.
 // Need `long` because values above 32767 overflow AVR's 16-bit `int`.
 const long MIN_STEP_DELAY = 10000;
 const long MAX_STEP_DELAY = 70000;
@@ -30,7 +30,7 @@ const int MIN_WALKS_PER_BOUNDS = 3;
 const int MAX_WALKS_PER_BOUNDS = 24;
 
 // Burst gesture: short, dramatic flashing. Each call randomises within
-// these bounds. Worst case = MAX_STEPS × (MAX_VIVID + MAX_BLACK) ≈ 3.15s.
+// these bounds. Worst case ≈ 3s (random() upper bounds are exclusive).
 const int     MIN_BURST_STEPS    = 15;
 const int     MAX_BURST_STEPS    = 35;
 const int     MIN_BURST_VIVID_MS = 20;
@@ -155,6 +155,21 @@ void hsvToRgb(uint8_t h, uint8_t s, uint8_t v,
     }
 }
 
+// Keep the R, G, B order — the sim logs one color per blue write.
+static void writeRgb(uint8_t r, uint8_t g, uint8_t b)
+{
+    analogWrite(RED_PIN, r);
+    analogWrite(GREEN_PIN, g);
+    analogWrite(BLUE_PIN, b);
+}
+
+static void showHsv(uint8_t h, uint8_t s, uint8_t v)
+{
+    uint8_t r, g, b;
+    hsvToRgb(h, s, v, r, g, b);
+    writeRgb(r, g, b);
+}
+
 // Pick a fresh sub-range of bounds. Called when current bounds expire.
 void pickNewWalkBounds()
 {
@@ -162,18 +177,18 @@ void pickNewWalkBounds()
 
     long delaySample1 = random(MIN_STEP_DELAY, MAX_STEP_DELAY);
     long delaySample2 = random(MIN_STEP_DELAY, MAX_STEP_DELAY);
-    bounds.minDelay = (delaySample1 < delaySample2) ? delaySample1 : delaySample2;
-    bounds.maxDelay = (delaySample1 < delaySample2) ? delaySample2 : delaySample1;
+    bounds.minDelay = min(delaySample1, delaySample2);
+    bounds.maxDelay = max(delaySample1, delaySample2);
 
     int satSample1 = random(MIN_SAT, 256);
     int satSample2 = random(MIN_SAT, 256);
-    bounds.minSat = (satSample1 < satSample2) ? satSample1 : satSample2;
-    bounds.maxSat = (satSample1 < satSample2) ? satSample2 : satSample1;
+    bounds.minSat = min(satSample1, satSample2);
+    bounds.maxSat = max(satSample1, satSample2);
 
     int valSample1 = random(MIN_VAL, 256);
     int valSample2 = random(MIN_VAL, 256);
-    bounds.minVal = (valSample1 < valSample2) ? valSample1 : valSample2;
-    bounds.maxVal = (valSample1 < valSample2) ? valSample2 : valSample1;
+    bounds.minVal = min(valSample1, valSample2);
+    bounds.maxVal = max(valSample1, valSample2);
 }
 
 void hueRandomWalk(Hue &hue)
@@ -197,11 +212,7 @@ void hueRandomWalk(Hue &hue)
                 hue.current += hue.direction;  // uint8_t wraps around the colour wheel
                 hue.stepWaited = 0;
 
-                uint8_t r, g, b;
-                hsvToRgb(hue.current, hue.saturation, hue.value, r, g, b);
-                analogWrite(RED_PIN, r);
-                analogWrite(GREEN_PIN, g);
-                analogWrite(BLUE_PIN, b);
+                showHsv(hue.current, hue.saturation, hue.value);
 
                 // Abort session if we just entered the quiet window.
                 if (inQuietWindow()) return;
@@ -214,8 +225,7 @@ void hueRandomWalk(Hue &hue)
 }
 
 // One-shot dramatic gesture: rapid, non-smooth, vivid colour flashes with
-// black gaps between. Blocking (uses delay()). ~1.8s total at default values.
-// Intended to be triggered from a higher level (e.g. an RTC event).
+// black gaps between. Blocking (uses delay()). ~1.5s on average.
 void burst()
 {
     int steps   = random(MIN_BURST_STEPS,    MAX_BURST_STEPS);
@@ -225,16 +235,10 @@ void burst()
     for (int i = 0; i < steps; i++) {
         uint8_t h = random(256);
         uint8_t s = random(BURST_MIN_SAT, 256);
-        uint8_t r, g, b;
-        hsvToRgb(h, s, 255, r, g, b);
-        analogWrite(RED_PIN, r);
-        analogWrite(GREEN_PIN, g);
-        analogWrite(BLUE_PIN, b);
+        showHsv(h, s, 255);
         delay(vividMs);
 
-        analogWrite(RED_PIN, 0);
-        analogWrite(GREEN_PIN, 0);
-        analogWrite(BLUE_PIN, 0);
+        writeRgb(0, 0, 0);
         delay(blackMs);
     }
 }
@@ -247,13 +251,9 @@ static void fadeV(uint8_t hue, uint8_t sat, uint8_t fromV, uint8_t toV, int dura
     int stepMs = durationMs / steps;
     if (stepMs < 1) stepMs = 1;
 
-    uint8_t r, g, b;
     for (int i = 0; i <= steps; i++) {
         int v = (int)fromV + ((int)toV - (int)fromV) * i / steps;
-        hsvToRgb(hue, sat, (uint8_t)v, r, g, b);
-        analogWrite(RED_PIN, r);
-        analogWrite(GREEN_PIN, g);
-        analogWrite(BLUE_PIN, b);
+        showHsv(hue, sat, (uint8_t)v);
         delay(stepMs);
     }
 }
@@ -280,11 +280,7 @@ void heartbeat()
     if (numBeats < 1) numBeats = 1;
 
     // Settle at baseline before the first beat
-    uint8_t r, g, b;
-    hsvToRgb(hue, sat, HEARTBEAT_BASELINE_V, r, g, b);
-    analogWrite(RED_PIN, r);
-    analogWrite(GREEN_PIN, g);
-    analogWrite(BLUE_PIN, b);
+    showHsv(hue, sat, HEARTBEAT_BASELINE_V);
 
     for (int i = 0; i < numBeats; i++) {
         // LUB
@@ -360,9 +356,7 @@ void blink()
 void loop()
 {
     if (inQuietWindow()) {
-        analogWrite(RED_PIN, 0);
-        analogWrite(GREEN_PIN, 0);
-        analogWrite(BLUE_PIN, 0);
+        writeRgb(0, 0, 0);
         delay(10000);   // recheck every 10 s
         return;
     }

@@ -1,5 +1,6 @@
 // Host-side stand-in for <Arduino.h>, so ../src/*.cpp compiles unmodified.
 #pragma once
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -18,6 +19,8 @@ inline void digitalWrite(uint8_t pin, int val) { onPinWrite(pin, val ? 255 : 0);
 inline long random(long max)           { return std::rand() % max; }
 inline long random(long min, long max) { return min + std::rand() % (max - min); }
 inline void randomSeed(unsigned long s) { std::srand(s); }
+using std::min;
+using std::max;
 
 inline void delay(unsigned long ms) {
     std::this_thread::sleep_for(std::chrono::milliseconds(ms));
