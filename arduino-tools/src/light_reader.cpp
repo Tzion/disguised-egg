@@ -14,12 +14,13 @@ struct Sensor {
     uint16_t maxRead;
 };
 
-Sensor sensors[] = {{"A5", A5, 0, 1023, 0}, {"A4", A4, 0, 1023, 0}};
+Sensor sensors[] = {{"A5", A5, 0, 1023, 0}, {"A4+pullup", A4, 0, 1023, 0}};
 uint16_t count = 0;
 unsigned long lastPrint = 0;
 
 void setup() {
     Serial.begin(9600);
+    pinMode(A4, INPUT_PULLUP);   // test: internal pull-up on A4 only; A5 stays plain
 }
 
 void loop() {
