@@ -60,7 +60,7 @@ The sensor must match the build flag (see [Firmware](#firmware)):
 | Sensor | Pin 2 (PB3) | Pin 7 (PB2) |
 |---|---|---|
 | RTC (`USE_RTC`) | DS3231 SDA | DS3231 SCL |
-| Light (`USE_LIGHT_SENSOR`) | TEMT6000 SIG, plus 100 kΩ to GND | free |
+| Light (`USE_LIGHT_SENSOR`) | TEMT6000 SIG, plus 100 kΩ to GND ([why](#parts)) | free |
 
 ⚠️ **Check before powering:**
 - **VCC/GND reversal** is the #1 ATtiny killer. Pin 8 is VCC, pin 4 is GND,
@@ -111,13 +111,21 @@ only reads the time. Set it from the Nano (`rtc_reader` in `../arduino-tools/`).
 | VCC | VCC | |
 | GND | GND | |
 
-Add a **100 kΩ resistor from pin 2 to GND**. If the sensor or its SIG wire
-disconnects, the pin then reads ~0 ("dark") and the egg stays on, instead of
-floating to random values. Don't enable the internal pull-up: a disconnected
-pin would read 1023 ("day") and the egg would turn off.
+**Pull-down or pull-up.** If the sensor or its SIG wire disconnects, the pin
+floats and reads random values. A pull resistor makes it read a steady value
+instead. AVR chips have only internal pull-*ups*, so a pull-down has to be an
+external resistor:
 
-The reading is roughly 1 count per lux and saturates at 1023 (~1000 lux).
-Measured: dark room < 20, indoor daytime 100–300, outdoors 700–1000.
+| | External 100 kΩ pull-down, pin 2 → GND (**recommended**) | Internal pull-up (`-DLIGHT_SENSOR_PULLUP`, test only) |
+|---|---|---|
+| Disconnected | ~0 ("dark"), so the egg stays on | ~1023 ("day"); the stay-on has to come from software |
+| Dark reading | ~0 | offset ~170–340, depending on the chip and temperature (Nano: 265) |
+| Effect of light | ×0.91 | ×0.74, on top of the offset |
+| Loose contact | glitches read dark, pushing toward on | glitches read day, pushing toward off |
+| Current | ~37 µA, daylight only | ~100 µA, always |
+
+The pull-up's offset comes from the divider it forms with the module's 10 kΩ
+load. 
 
 ## Build & upload
 
@@ -161,14 +169,18 @@ Both are safe in `0xDF`. Never change hfuse without checking these bits stay put
 
 **Sensor:** set in `platformio.ini` `build_flags`: `-DUSE_RTC` (DS3231, the
 default) or `-DUSE_LIGHT_SENSOR` (TEMT6000 on PB3). Not both, since they share
-PB3. With neither, the egg is always on.
+PB3. With neither, the egg is always on. `-DLIGHT_SENSOR_PULLUP` turns on PB3's
+internal pull-up for testing (see [TEMT6000](#parts)); remove it before
+deploying.
 
 **Startup:** seed `random()` from the RTC time, then `sanity()` blinks the
 configured sensor's status:
-- **RTC:** valid read: `(seconds % 10) * 2 + 1` short green blinks. Invalid:
-  4 long red blinks.
-- **Light sensor:** `1 + reading / 100` short blue blinks (dark or
-  disconnected: 1, daylight: up to 11).
+- **RTC:** valid read: `(seconds % 10) * 2 + 1` short green blinks.
+- **Light sensor:** `1 + reading / 100` short blue blinks, up to 11 in
+  daylight. With the pull-down, dark or disconnected reads ≤ 1: 1 blue blink,
+  then red. With the pull-up, dark gives about 2–4 and disconnected gives 11.
+- **4 long red blinks:** no sensor configured, invalid RTC read, or light
+  reading ≤ 1.
 
 **Loop:**
 1. **Quiet window:** LEDs are off from 08:10 to 22:00 RTC time. That's
