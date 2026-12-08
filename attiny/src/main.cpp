@@ -5,12 +5,18 @@
 // ─── Compile-time switches ─────────────────────────────────────────────────
 // __AVR_ATtiny85__ / __AVR_ATtiny84__ / __AVR__ are predefined by avr-gcc
 // from the board in platformio.ini (the sim defines __AVR_ATtiny85__ itself).
-// NO_RTC is a build flag (-DNO_RTC), handled in rtc.cpp.
+// USE_RTC / USE_LIGHT_SENSOR are build flags in platformio.ini. Without
+// USE_RTC, rtc.cpp stubs readRtc() as invalid, so the egg stays on.
+
+#if defined(USE_RTC) && defined(USE_LIGHT_SENSOR)
+#error "USE_RTC and USE_LIGHT_SENSOR both need PB3 — pick one"
+#endif
 
 #if defined(__AVR_ATtiny85__)
 const uint8_t RED_PIN = 0;   // PB0, physical pin 5 (also MOSI — flickers during upload)
 const uint8_t GREEN_PIN = 1; // PB1, physical pin 6 (also MISO — flickers during upload)
 const uint8_t BLUE_PIN = 4;  // PB4, physical pin 3 — PWM only, no ISP conflict
+const uint8_t LIGHT_PIN = A3; // PB3, physical pin 2 — ADC3, TEMT6000 SIG
 #elif defined(__AVR_ATtiny84__) || defined(__AVR_ATtiny84A__)
 // PlatformIO's tinyX4 variant uses this Arduino-code → AVR-pin mapping.
 // PWM (analogWrite) works on code pins 2, 3, 4, 5 only.
@@ -105,6 +111,7 @@ static bool inQuietWindow()
     return minOfDay >= QUIET_START_MIN_OF_DAY && minOfDay < QUIET_END_MIN_OF_DAY;
 }
 
+#ifdef USE_RTC
 static void rtcSanityGesture()
 {
     Time time = readRtc();
@@ -112,9 +119,9 @@ static void rtcSanityGesture()
     {
         for (uint8_t i = 0; i <= ((time.s % 10)*2); i++)
         {
-            digitalWrite(RED_PIN, HIGH);
+            digitalWrite(GREEN_PIN, HIGH);
             delay(150);
-            digitalWrite(RED_PIN, LOW);
+            digitalWrite(GREEN_PIN, LOW);
             delay(150);
         }
     }
@@ -126,6 +133,32 @@ static void rtcSanityGesture()
             delay(500);
         }
     }
+}
+#endif
+
+#ifdef USE_LIGHT_SENSOR
+// Blue blinks: 1 + reading/100 (dark or disconnected → 1, daylight → up to 11).
+static void lightSensorSanityGesture()
+{
+    uint16_t reading = analogRead(LIGHT_PIN);
+    for (uint8_t i = 0; i <= reading / 100; i++) {
+        digitalWrite(BLUE_PIN, HIGH);
+        delay(150);
+        digitalWrite(BLUE_PIN, LOW);
+        delay(150);
+    }
+}
+#endif
+
+// Startup blinks showing the state of the configured sensor.
+static void sanity()
+{
+#ifdef USE_RTC
+    rtcSanityGesture();
+#endif
+#ifdef USE_LIGHT_SENSOR
+    lightSensorSanityGesture();
+#endif
 }
 
 void setup()
@@ -141,7 +174,7 @@ void setup()
         randomSeed((long)now.h * 3600 + (long)now.m * 60 + now.s);
     }
 
-    rtcSanityGesture();
+    sanity();
 }
 
 void loop()

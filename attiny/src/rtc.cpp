@@ -11,10 +11,10 @@
 
 #include "rtc.h"
 
-#ifdef NO_RTC
-// LED-only builds (e.g. ATtiny84 env) skip the real RTC. These stubs return
-// "invalid" so all fail-open paths in main.cpp work unchanged:
-// inQuietWindow returns false, rtcSanityGesture takes its invalid branch.
+#ifndef USE_RTC
+// Builds without USE_RTC (ATtiny84, light sensor, sim) skip the real RTC.
+// These stubs return "invalid" so the fail-open paths in main.cpp keep the
+// egg on: inQuietWindow returns false, no random seed.
 void rtcInit() {}
 Time readRtc() { return Time{}; }   // zero-initialised; valid = false
 #else
@@ -149,4 +149,4 @@ Time readRtc() {
     return t;
 }
 
-#endif   // NO_RTC
+#endif   // USE_RTC

@@ -9,6 +9,7 @@
 constexpr int OUTPUT = 1;
 constexpr int LOW = 0;
 constexpr int HIGH = 1;
+constexpr uint8_t A3 = 3;
 
 void onPinWrite(uint8_t pin, int val);   // defined in main.cpp (logging)
 

@@ -5,10 +5,9 @@
 //
 // Compiles the REAL firmware (../src/*.cpp) against the stubs in
 // ./Arduino.h — no copying. Edit the firmware, rebuild, run.
-// RTC is stubbed as "no RTC" (NO_RTC), so the quiet window never triggers.
+// No USE_RTC, so rtc.cpp stubs the RTC and the quiet window never triggers.
 
 #define __AVR_ATtiny85__   // select the ATtiny85 pin map in main.cpp
-#define NO_RTC             // use rtc.cpp's stub readRtc() (returns invalid)
 
 #include <iomanip>
 #include <iostream>

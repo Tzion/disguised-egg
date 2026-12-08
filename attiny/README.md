@@ -23,12 +23,12 @@ Numbers in **parentheses** are Arduino code-pin numbers (what you pass to
 | Physical | Code | PWM | ISP role | Used for |
 |---:|:---:|:---:|---|---|
 | 1 | 5 | — | **RESET** | Don't use as I/O. Held low during programming. |
-| 2 | 3 | — | — | RTC SDA |
+| 2 | 3 | — | — | RTC SDA, **or** light sensor SIG (ADC3, `A3`) |
 | 3 | 4 | ✓ | — | Blue LED (OC1B) |
 | 4 | — | — | — | **GND** |
 | 5 | 0 | ✓ | **MOSI** | Red LED (OC0A) |
 | 6 | 1 | ✓ | **MISO** | Green LED (OC0B) |
-| 7 | 2 | — | **SCK** | RTC SCL |
+| 7 | 2 | — | **SCK** | RTC SCL (free with the light sensor) |
 | 8 | — | — | — | **VCC** (2.7–5.5 V) |
 
 The only PWM pins (`analogWrite`) are **0, 1, 4**, and the LED needs all three.
@@ -44,16 +44,23 @@ so the ATtiny runs the new code without unplugging anything.
 
 ```
   NANO (ArduinoISP)        ATtiny85
-  5V    ──────────────── 8  VCC  ─────────── DS3231 VCC
-  GND   ──────────────── 4  GND  ─────────── DS3231 GND, LED common leg
+  5V    ──────────────── 8  VCC  ─────────── sensor VCC
+  GND   ──────────────── 4  GND  ─────────── sensor GND, LED common leg
   D10   ──────────────── 1  RESET
   D11   ──────────────── 5  PB0  ──[220Ω]─── LED red
   D12   ──────────────── 6  PB1  ──[100Ω]─── LED green
-  D13   ──────────────── 7  PB2  ─────────── DS3231 SCL   ⚠ unplug during upload
-                         2  PB3  ─────────── DS3231 SDA
+  D13   ──────────────── 7  PB2  ─────────── RTC only: DS3231 SCL   ⚠ unplug during upload
+                         2  PB3  ─────────── sensor signal (see below)
                          3  PB4  ──[100Ω]─── LED blue
   RESET ──┤(+)10µF(−)├── GND
 ```
+
+The sensor must match the build flag (see [Firmware](#firmware)):
+
+| Sensor | Pin 2 (PB3) | Pin 7 (PB2) |
+|---|---|---|
+| RTC (`USE_RTC`) | DS3231 SDA | DS3231 SCL |
+| Light (`USE_LIGHT_SENSOR`) | TEMT6000 SIG, plus 100 kΩ to GND | free |
 
 ⚠️ **Check before powering:**
 - **VCC/GND reversal** is the #1 ATtiny killer. Pin 8 is VCC, pin 4 is GND,
@@ -63,15 +70,16 @@ so the ATtiny runs the new code without unplugging anything.
 - **No battery while the Nano is connected.** Two supplies on VCC fight each
   other. Use either the Nano's 5V or the battery, never both.
 
-The LEDs can stay connected during uploads; they just flicker. Unplug the RTC's
-SCL for each upload (see [Build & upload](#build--upload)). For when the 10 µF
+The LEDs can stay connected during uploads; they just flicker. With the RTC,
+unplug its SCL for each upload (see [Build & upload](#build--upload)). The
+light sensor isn't on an ISP pin and can stay connected. For when the 10 µF
 cap goes in and comes out, see
 [RESET capacitor](../arduino-tools/README.md#reset-capacitor).
 
 ### Deployed (battery)
 
 Disconnect the Nano. The battery goes `+` to pin 8 (VCC) and `−`
-to pin 4 (GND). The LED and RTC wiring stays the same.
+to pin 4 (GND). The LED and sensor wiring stays the same.
 
 ### Parts
 
@@ -95,6 +103,22 @@ DS3231 mini boards have built-in 4.7 kΩ pull-ups on SDA/SCL — no external
 resistors needed. Coin cell keeps time when the ATtiny is unpowered. The ATtiny
 only reads the time. Set it from the Nano (`rtc_reader` in `../arduino-tools/`).
 
+**TEMT6000 light sensor:**
+
+| ATtiny pin | TEMT6000 pin | |
+|---|---|---|
+| PB3 — physical pin 2 | SIG | analog, 0–1023, higher = brighter |
+| VCC | VCC | |
+| GND | GND | |
+
+Add a **100 kΩ resistor from pin 2 to GND**. If the sensor or its SIG wire
+disconnects, the pin then reads ~0 ("dark") and the egg stays on, instead of
+floating to random values. Don't enable the internal pull-up: a disconnected
+pin would read 1023 ("day") and the egg would turn off.
+
+The reading is roughly 1 count per lux and saturates at 1023 (~1000 lux).
+Measured: dark room < 20, indoor daytime 100–300, outdoors 700–1000.
+
 ## Build & upload
 
 **Prerequisite**: the Nano must already have ArduinoISP flashed onto it.
@@ -105,7 +129,7 @@ pio run -e attiny85 -t fuses     # once per new chip: internal 8 MHz, CKDIV8 off
 pio run -e attiny85 -t upload    # flash the sketch
 ```
 
-### ⚠️ Disconnect RTC SCL before every upload
+### ⚠️ Disconnect RTC SCL before every upload (RTC build)
 
 **PB2 is both** the I²C `SCL` line AND the ISP programming `SCK` line. The
 DS3231's 4.7 kΩ pull-up on SCL loads the SCK signal during ISP, slows the
@@ -135,9 +159,16 @@ Both are safe in `0xDF`. Never change hfuse without checking these bits stay put
 | `src/animations.cpp` | hue walk, burst, heartbeat, and their tuning constants |
 | `src/rtc.cpp` | bit-banged I²C read of the DS3231 |
 
-**Startup:** seed `random()` from the RTC time, then blink red to show RTC
-status. Valid read: `(seconds % 10) * 2 + 1` short blinks. Invalid: 4 long
-blinks.
+**Sensor:** set in `platformio.ini` `build_flags`: `-DUSE_RTC` (DS3231, the
+default) or `-DUSE_LIGHT_SENSOR` (TEMT6000 on PB3). Not both, since they share
+PB3. With neither, the egg is always on.
+
+**Startup:** seed `random()` from the RTC time, then `sanity()` blinks the
+configured sensor's status:
+- **RTC:** valid read: `(seconds % 10) * 2 + 1` short green blinks. Invalid:
+  4 long red blinks.
+- **Light sensor:** `1 + reading / 100` short blue blinks (dark or
+  disconnected: 1, daylight: up to 11).
 
 **Loop:**
 1. **Quiet window:** LEDs are off from 08:10 to 22:00 RTC time. That's
@@ -167,7 +198,7 @@ cd sim && g++ -std=c++17 -O2 -I. main.cpp -o sim && ./sim
 
 ## ATtiny84
 
-`-e attiny84` builds LEDs only (`-DNO_RTC`, so the egg is always on). The pin
+`-e attiny84` builds LEDs only (no sensor flag, so the egg is always on). The pin
 map is in `src/main.cpp`. Last known state: red and blue worked, **green
 didn't**. It's not recorded whether that was fixed.
 
