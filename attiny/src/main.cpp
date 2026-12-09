@@ -267,13 +267,11 @@ void loop()
         return;
     }
 
-    if (LIGHT_TEST_TIMING) {
-        burst();
-        heartbeat();
-    }
-    else {
-        hueRandomWalk(quiet);
-        if (random(100) < 13) burst();
-        if (random(100) < 21) heartbeat();
-    }
+#ifdef LIGHT_TEST_TIMING
+    blink();   // test mode: cyan, green, off, blue (4.8 s) → a measurement every 2nd blink (~9.6 s)
+#else
+    hueRandomWalk(quiet);
+    if (random(100) < 13) burst();
+    if (random(100) < 21) heartbeat();
+#endif
 }

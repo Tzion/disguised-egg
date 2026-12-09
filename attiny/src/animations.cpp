@@ -228,14 +228,14 @@ void drift(uint8_t pin)
     counter++;
 }
 
+// Test-mode marker (never in production). Uses writeRgb so the measurement
+// restores the shown color. Ends cyan: the next measurement (start of loop)
+// happens with the LED on, like the real egg.
 void blink()
 {
-    digitalWrite(RED_PIN, HIGH);
-    digitalWrite(GREEN_PIN, HIGH);
-    digitalWrite(BLUE_PIN, HIGH);
-    delay(5000);
-    digitalWrite(RED_PIN, LOW);
-    digitalWrite(GREEN_PIN, LOW);
-    digitalWrite(BLUE_PIN, LOW);
-    delay(1000);
+    writeRgb(0, 255, 255); delay(2200);   // cyan
+    writeRgb(0, 255, 0);   delay(1000);   // green
+    writeRgb(0, 0, 0);     delay(800);    // off
+    writeRgb(0, 0, 255);   delay(800);    // blue
+    writeRgb(0, 255, 255);                // cyan
 }

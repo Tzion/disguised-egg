@@ -12,3 +12,4 @@ void hueRandomWalk(bool (*stop)());
 
 void burst();
 void heartbeat();
+void blink();
