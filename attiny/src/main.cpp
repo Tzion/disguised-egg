@@ -1,13 +1,15 @@
 #include <Arduino.h>
 #include "animations.h"
 #include "rtc.h"
+#include "light.h"
 
 // ─── Compile-time switches ─────────────────────────────────────────────────
 // __AVR_ATtiny85__ / __AVR_ATtiny84__ / __AVR__ are predefined by avr-gcc
 // from the board in platformio.ini (the sim defines __AVR_ATtiny85__ itself).
 // USE_RTC / USE_LIGHT_SENSOR are build flags in platformio.ini. Without
 // USE_RTC, rtc.cpp stubs readRtc() as invalid, so the egg stays on.
-// LIGHT_SENSOR_PULLUP (test only) turns on PB3's internal pull-up.
+// LIGHT_TEST_TIMING (test only) measures light every 8 s instead of 5 min,
+// so an "hour" of the light logic takes ~1.6 min.
 
 #if defined(USE_RTC) && defined(USE_LIGHT_SENSOR)
 #error "USE_RTC and USE_LIGHT_SENSOR both need PB3 — pick one"
@@ -28,6 +30,8 @@ const uint8_t BLUE_PIN = 5;  // PA5, physical pin 8 — OC1B PWM, also MISO (fli
 #error "Unsupported ATtiny — add pin definitions"
 #endif
 
+static uint32_t sleptMs = 0;   // millis() stops in power-down sleep; sleep8s() adds its time
+
 #ifdef __AVR__
 #include <avr/sleep.h>
 #include <avr/wdt.h>
@@ -38,10 +42,10 @@ const uint8_t BLUE_PIN = 5;  // PA5, physical pin 8 — OC1B PWM, also MISO (fli
 
 ISR(WDT_vect) {}   // watchdog only wakes the chip — no reset
 
-// Power-down sleep for ~8 s (a few µA instead of ~4 mA busy-waiting).
+// Power-down sleep for ~8 s (well under 1 mA instead of ~4 mA busy-waiting).
+// The ADC is left on, as the core sets it up, so analogRead() always works.
 static void sleep8s()
 {
-    ADCSRA &= ~_BV(ADEN);                       // ADC is unused; it draws current in sleep
     cli();
     MCUSR &= ~_BV(WDRF);                        // WDRF set would force reset mode
     WDTCSR = _BV(WDCE) | _BV(WDE);              // unlock prescaler change
@@ -52,9 +56,10 @@ static void sleep8s()
     sleep_cpu();
     sleep_disable();
     wdt_disable();
+    sleptMs += 8000;
 }
 #else
-static void sleep8s() { delay(8000); }   // host simulator
+static void sleep8s() { delay(8000); sleptMs += 8000; }   // host simulator
 #endif
 // ───────────────────────────────────────────────────────────────────────────
 
@@ -79,9 +84,12 @@ static void hsvToRgb(uint8_t h, uint8_t s, uint8_t v,
     }
 }
 
+static uint8_t shownR, shownG, shownB;   // current color, restored after a light measurement
+
 // Keep the R, G, B order — the sim logs one color per blue write.
 void writeRgb(uint8_t r, uint8_t g, uint8_t b)
 {
+    shownR = r; shownG = g; shownB = b;
     analogWrite(RED_PIN, r);
     analogWrite(GREEN_PIN, g);
     analogWrite(BLUE_PIN, b);
@@ -94,6 +102,70 @@ void showHsv(uint8_t h, uint8_t s, uint8_t v)
     writeRgb(r, g, b);
 }
 
+#ifdef USE_LIGHT_SENSOR
+#ifdef LIGHT_TEST_TIMING
+const uint32_t MEASURE_INTERVAL_MS = 8000; // 8 second interval for testing
+#else
+const uint32_t MEASURE_INTERVAL_MS = 5UL * 60 * 1000;   // 5 minute interval (12 per hour)
+#endif
+const uint8_t READS_PER_MEASUREMENT = 96;   // ~10 ms: one 100 Hz flicker cycle of mains lights
+const uint16_t SATURATED = 1000;     // pull-up reading this high = bright light OR disconnected
+const int      REFILLED = 400;       // drive-low read above this = a connected sensor refilled the pin
+
+// Disconnect check, only meaningful when the pull-up reading is saturated
+// (bright light and a loose wire both read ~1023). Force the pin to 0 V, let
+// go, and see if something pulls it back up:
+//   connected, bright → the sensor refills the pin in µs → reads high (818–1017)
+//   loose wire        → nothing refills it             → stays ~0 (0–107)
+// The read must come right after letting go: a loose wire drifts up within ms.
+static bool sensorDisconnected()
+{
+    digitalWrite(LIGHT_SENSOR_PIN, LOW);     // value 0 (on an input this just means pull-up off)
+    pinMode(LIGHT_SENSOR_PIN, OUTPUT);       // drive 0 V: the pull-down, empties the wire
+    analogRead(LIGHT_SENSOR_PIN);            // reads 0; empties the ADC's sampling capacitor too
+    pinMode(LIGHT_SENSOR_PIN, INPUT);        // let go: nothing on the chip side holds the pin
+    return analogRead(LIGHT_SENSOR_PIN) < REFILLED;   // still ~0 → nothing refilled it → disconnected
+}
+
+// One measurement: pull-up on, average many ADC reads, pull-up off.
+// Returns LIGHT_NO_SENSOR if SIG is disconnected.
+static uint16_t readLight()
+{
+    pinMode(LIGHT_SENSOR_PIN, INPUT_PULLUP);
+    delay(1);              // let the sensor and pull-up settle
+    uint32_t sum = 0;
+    for (uint8_t i = 0; i < READS_PER_MEASUREMENT; i++) sum += analogRead(LIGHT_SENSOR_PIN);
+    pinMode(LIGHT_SENSOR_PIN, INPUT);
+    uint16_t measurement = sum / READS_PER_MEASUREMENT;
+    // Only ask when saturated: in the dark a connected sensor also reads ~0 after drive-low.
+    if (measurement >= SATURATED && sensorDisconnected()) return LIGHT_NO_SENSOR;
+    return measurement;
+}
+
+// LED off while measuring (~11 ms), so the egg doesn't see its own light.
+static uint16_t measureLight()
+{
+    uint8_t r = shownR, g = shownG, b = shownB;
+    writeRgb(0, 0, 0);
+    uint16_t measurement = readLight();
+    writeRgb(r, g, b);
+    return measurement;
+}
+
+static bool daylight = false;
+static uint32_t lastMeasureMs = 0;
+
+// Quiet = daylight. Measures every MEASURE_INTERVAL_MS; reuses the answer in between.
+static bool quiet()
+{
+    uint32_t now = millis() + sleptMs;
+    if (now - lastMeasureMs >= MEASURE_INTERVAL_MS) {
+        lastMeasureMs = now;
+        daylight = updateDaylight(measureLight());
+    }
+    return daylight;
+}
+#else
 // Quiet window: daytime in Spain (07:10 – 21:00 Spain local = 08:10 – 22:00 RTC).
 // The egg is deployed in Spain (CEST, UTC+2); the RTC holds Israel time
 // (IDT, UTC+3) — 1 hour ahead of Spain. Spain sunrise 06:48, sunset 21:48;
@@ -104,13 +176,14 @@ void showHsv(uint8_t h, uint8_t s, uint8_t v)
 static const int QUIET_START_MIN_OF_DAY = 8 * 60 + 10;   // 08:10 RTC (07:10 Spain)
 static const int QUIET_END_MIN_OF_DAY   = 22 * 60;        // 22:00 RTC (21:00 Spain)
 
-static bool inQuietWindow()
+static bool quiet()
 {
     Time t = readRtc();
     if (!t.valid) return false;
     int minOfDay = t.h * 60 + t.m;
     return minOfDay >= QUIET_START_MIN_OF_DAY && minOfDay < QUIET_END_MIN_OF_DAY;
 }
+#endif
 
 #ifdef USE_RTC
 static bool rtcSanityGesture()
@@ -132,16 +205,17 @@ static bool rtcSanityGesture()
 #endif
 
 #ifdef USE_LIGHT_SENSOR
-// Blue blinks: 1 + reading/100 (daylight → up to 11).
-// Reading ≤ 1 (dark or disconnected) reports failure → red blinks follow.
+// Blue blinks: 1 + reading/100 (dark ≈ 3 with the pull-up, daylight → up to 11).
+// Disconnected, or reading ≤ 1 (SIG shorted to GND), reports failure → red blinks follow.
 static bool lightSensorSanityGesture()
 {
-    uint16_t reading = analogRead(LIGHT_SENSOR_PIN);
+    uint16_t reading = readLight();
+    if (reading == LIGHT_NO_SENSOR) return false;
     for (uint8_t i = 0; i <= reading / 100; i++) {
         digitalWrite(BLUE_PIN, HIGH);
-        delay(100);
+        delay(170);
         digitalWrite(BLUE_PIN, LOW);
-        delay(100);
+        delay(180);
     }
     return reading > 1;
 }
@@ -174,9 +248,6 @@ void setup()
     pinMode(RED_PIN, OUTPUT);
     pinMode(BLUE_PIN, OUTPUT);
     pinMode(GREEN_PIN, OUTPUT);
-#ifdef LIGHT_SENSOR_PULLUP
-    pinMode(LIGHT_SENSOR_PIN, INPUT_PULLUP);
-#endif
     rtcInit();
     delay(500); // bus settle
 
@@ -190,13 +261,19 @@ void setup()
 
 void loop()
 {
-    if (inQuietWindow()) {
+    if (quiet()) {
         writeRgb(0, 0, 0);
         sleep8s();   // recheck every ~8 s
         return;
     }
 
-    hueRandomWalk(inQuietWindow);
-    if (random(100) < 13) burst();
-    if (random(100) < 21) heartbeat();
+    if (LIGHT_TEST_TIMING) {
+        burst();
+        heartbeat();
+    }
+    else {
+        hueRandomWalk(quiet);
+        if (random(100) < 13) burst();
+        if (random(100) < 21) heartbeat();
+    }
 }

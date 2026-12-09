@@ -34,6 +34,7 @@ static bool     isDay = false;
 
 bool updateDaylight(uint16_t measurement)
 {
+    if (measurement == LIGHT_NO_SENSOR) return false;
     if (measurement < zero) zero = measurement;
 
     lastHour[lastHourIndex] = measurement;

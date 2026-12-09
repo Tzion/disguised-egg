@@ -118,7 +118,7 @@ external resistor:
 
 | | External 100 kΩ pull-down, pin 2 → GND | Internal pull-up (**used**) |
 |---|---|---|
-| Disconnected | ~0 ("dark"), so the egg stays on | ~1023 ("day"): dark until the 24 h memory rolls over, up to a night lost |
+| Disconnected | ~0 ("dark"), so the egg stays on | ~1023 ("day"); caught by the drive-low read, so the egg stays on |
 | Dark reading | ~0 | offset ~170–340, depending on the chip and temperature (Nano: 265) |
 | Effect of light | ×0.91 | ×0.74, on top of the offset |
 | Loose contact | glitches read dark, pushing toward on | glitches read day, but turning off needs a whole bright hour |
@@ -178,12 +178,12 @@ before deploying.
 configured sensor's status:
 - **RTC:** valid read: `(seconds % 10) * 2 + 1` short green blinks.
 - **Light sensor:** `1 + reading / 100` short blue blinks: about 3 in the
-  dark, up to 11 in daylight or when disconnected.
-- **4 long red blinks:** no sensor configured, invalid RTC read, or light
-  reading ≤ 1 (SIG shorted to GND).
+  dark, up to 11 in daylight.
+- **4 long red blinks:** no sensor configured, invalid RTC read, light sensor
+  disconnected, or light reading ≤ 1 (SIG shorted to GND).
 
 **Loop:**
-1. **Quiet:** LEDs off. The chip sleeps (a few µA) and the watchdog wakes it
+1. **Quiet:** LEDs off. The chip sleeps (well under 1 mA) and the watchdog wakes it
    every ~8 s to recheck. When unsure, the egg **stays on**: lit by day is
    acceptable, dark at night is not.
    - **RTC:** quiet from 08:10 to 22:00 RTC time. That's 07:10–21:00 in Spain,
@@ -194,7 +194,10 @@ configured sensor's status:
      between the darkest and brightest hour of the last 24 h, so no light
      level is hard-coded. On after 2 dark measurements in a row; off only
      after a whole hour above the threshold. Until a day/night contrast has
-     been seen, it stays on.
+     been seen, it stays on. A disconnected sensor reads ~1023 like daylight,
+     so a saturated measurement is followed by one read right after pulling
+     the pin to 0 V: a connected sensor refills it at once, a loose wire
+     doesn't, and the egg stays on.
 2. **Hue random walk:** steps around the HSV hue wheel toward random targets at
    random speeds. Every 3–24 walks, `WalkBounds` picks new ranges for speed,
    saturation and brightness. It uses HSV because random walks on R/G/B

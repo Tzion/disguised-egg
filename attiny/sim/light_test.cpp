@@ -25,10 +25,12 @@ const int    DAYS = 4;
 const double POWER_UP = 12 * 60;                    // minutes of day 0
 const double SUNRISE = 6 * 60, SUNSET = 18 * 60;    // minutes of day
 
-// Reading of a disconnected SIG. With the pull-up on during the measurement it
-// reads 1023. TODO: update after measuring the real value (task: disconnected
-// SIG with the pull-up off / drive-low check).
-const uint16_t DISCONNECTED_READING = 1023;
+// A disconnected SIG reads 1017–1022 with the pull-up on, the same as full
+// daylight. readLight() in main.cpp tells them apart with the drive-low read
+// (measured on the Nano: connected+bright 818–1017, disconnected 0–107) and
+// returns LIGHT_NO_SENSOR. This test feeds that result; the hardware check
+// itself can only be verified on the chip.
+const uint16_t DISCONNECTED_READING = LIGHT_NO_SENSOR;
 
 // Outdoor lux: 400 lux at sunrise/sunset, ×10 per hour into the day,
 // ÷10 per 14 min into the night (~3 lux 30 min after sunset).
@@ -76,7 +78,7 @@ static const Scenario SCENARIOS[] = {
     {"stage_100",         "100 lux stage light 21:00–02:00 every night",     true},
     {"festival_200",      "200 lux 21:00–02:00 on day 1 only",               true},
     {"new_lamp_100",      "100 lux all night from day 1 on",                 true},
-    {"disconnect",      "SIG disconnected at 23:00 on day 1",                false},  // known issue
+    {"disconnect",      "SIG disconnected at 23:00 on day 1",                true},
     {"disconnect_boot", "SIG disconnected from power-up",                    true},
 };
 
