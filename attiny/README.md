@@ -60,7 +60,7 @@ The sensor must match the build flag (see [Firmware](#firmware)):
 | Sensor | Pin 2 (PB3) | Pin 7 (PB2) |
 |---|---|---|
 | RTC (`USE_RTC`) | DS3231 SDA | DS3231 SCL |
-| Light (`USE_LIGHT_SENSOR`) | TEMT6000 SIG, plus 100 kΩ to GND ([why](#parts)) | free |
+| Light (`USE_LIGHT_SENSOR`) | TEMT6000 SIG (internal pull-up, [no resistor](#parts)) | free |
 
 ⚠️ **Check before powering:**
 - **VCC/GND reversal** is the #1 ATtiny killer. Pin 8 is VCC, pin 4 is GND,
@@ -116,13 +116,13 @@ floats and reads random values. A pull resistor makes it read a steady value
 instead. AVR chips have only internal pull-*ups*, so a pull-down has to be an
 external resistor:
 
-| | External 100 kΩ pull-down, pin 2 → GND (**recommended**) | Internal pull-up (`-DLIGHT_SENSOR_PULLUP`, test only) |
+| | External 100 kΩ pull-down, pin 2 → GND | Internal pull-up (**used**) |
 |---|---|---|
-| Disconnected | ~0 ("dark"), so the egg stays on | ~1023 ("day"); the stay-on has to come from software |
+| Disconnected | ~0 ("dark"), so the egg stays on | ~1023 ("day"): dark until the 24 h memory rolls over, up to a night lost |
 | Dark reading | ~0 | offset ~170–340, depending on the chip and temperature (Nano: 265) |
 | Effect of light | ×0.91 | ×0.74, on top of the offset |
-| Loose contact | glitches read dark, pushing toward on | glitches read day, pushing toward off |
-| Current | ~37 µA, daylight only | ~100 µA, always |
+| Loose contact | glitches read dark, pushing toward on | glitches read day, but turning off needs a whole bright hour |
+| Current | ~37 µA, daylight only | ~100 µA, only during each ~11 ms measurement |
 
 The pull-up's offset comes from the divider it forms with the module's 10 kΩ
 load. 
@@ -166,28 +166,35 @@ Both are safe in `0xDF`. Never change hfuse without checking these bits stay put
 | `src/main.cpp` | LED pins per chip, HSV→RGB output, `setup()`, `loop()`, quiet window + sleep, startup blink |
 | `src/animations.cpp` | hue walk, burst, heartbeat, and their tuning constants |
 | `src/rtc.cpp` | bit-banged I²C read of the DS3231 |
+| `src/light.cpp` | day/night decision from light measurements (pure logic) |
 
 **Sensor:** set in `platformio.ini` `build_flags`: `-DUSE_RTC` (DS3231, the
 default) or `-DUSE_LIGHT_SENSOR` (TEMT6000 on PB3). Not both, since they share
-PB3. With neither, the egg is always on. `-DLIGHT_SENSOR_PULLUP` turns on PB3's
-internal pull-up for testing (see [TEMT6000](#parts)); remove it before
-deploying.
+PB3. With neither, the egg is always on. `-DLIGHT_TEST_TIMING` measures light
+every 8 s instead of 5 min, so a light-logic "hour" takes ~1.6 min; remove it
+before deploying.
 
 **Startup:** seed `random()` from the RTC time, then `sanity()` blinks the
 configured sensor's status:
 - **RTC:** valid read: `(seconds % 10) * 2 + 1` short green blinks.
-- **Light sensor:** `1 + reading / 100` short blue blinks, up to 11 in
-  daylight. With the pull-down, dark or disconnected reads ≤ 1: 1 blue blink,
-  then red. With the pull-up, dark gives about 2–4 and disconnected gives 11.
+- **Light sensor:** `1 + reading / 100` short blue blinks: about 3 in the
+  dark, up to 11 in daylight or when disconnected.
 - **4 long red blinks:** no sensor configured, invalid RTC read, or light
-  reading ≤ 1.
+  reading ≤ 1 (SIG shorted to GND).
 
 **Loop:**
-1. **Quiet window:** LEDs are off from 08:10 to 22:00 RTC time. That's
-   07:10–21:00 in Spain, because the RTC holds Israel time. If the RTC read is
-   invalid (no ACK, garbage, dead coin cell), the egg **stays on**. Lit by day
-   is acceptable; dark at night is not. While quiet, the chip sleeps (a few µA)
-   and the watchdog wakes it every ~8 s to recheck.
+1. **Quiet:** LEDs off. The chip sleeps (a few µA) and the watchdog wakes it
+   every ~8 s to recheck. When unsure, the egg **stays on**: lit by day is
+   acceptable, dark at night is not.
+   - **RTC:** quiet from 08:10 to 22:00 RTC time. That's 07:10–21:00 in Spain,
+     because the RTC holds Israel time. An invalid RTC read (no ACK, garbage,
+     dead coin cell) means on.
+   - **Light sensor:** quiet by day. Every 5 min the LED goes off for ~11 ms
+     and the pull-up is on while 96 reads are averaged. The threshold sits
+     between the darkest and brightest hour of the last 24 h, so no light
+     level is hard-coded. On after 2 dark measurements in a row; off only
+     after a whole hour above the threshold. Until a day/night contrast has
+     been seen, it stays on.
 2. **Hue random walk:** steps around the HSV hue wheel toward random targets at
    random speeds. Every 3–24 walks, `WalkBounds` picks new ranges for speed,
    saturation and brightness. It uses HSV because random walks on R/G/B
@@ -206,6 +213,15 @@ colors change. The ATtiny has no serial port, so use the simulator for tuning.
 
 ```bash
 cd sim && g++ -std=c++17 -O2 -I. main.cpp -o sim && ./sim
+```
+
+`sim/light_test.cpp` runs the light-sensor logic (`src/light.cpp`) through
+simulated days: normal, dark bag, dim, street lamp, flash, disconnected and
+more. It prints minutes dark at night and lit by day per scenario. Add a
+scenario name to see each on/off switch.
+
+```bash
+cd sim && g++ -std=c++17 -O2 -I. light_test.cpp -o light_test && ./light_test
 ```
 
 ## ATtiny84
