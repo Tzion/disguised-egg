@@ -47,10 +47,9 @@ bool updateDaylight(uint16_t measurement)
         hourSum += lastHour[i];
         hourMin = min(hourMin, lastHour[i]);
     }
-    uint16_t hourAverage = hourSum / lastHourCount;
 
     if (lastHourIndex == 0) {   // a full hour of measurements → store its average
-        hourly[hourlyIndex] = hourAverage;
+        hourly[hourlyIndex] = hourSum / LIGHT_MEASUREMENTS_PER_HOUR;
         hourlyIndex = (hourlyIndex + 1) % HOURS;
         if (hourlyCount < HOURS) hourlyCount++;
     }
@@ -70,7 +69,7 @@ bool updateDaylight(uint16_t measurement)
     // Squaring avoids a square root. zero ≤ every value, so no underflow.
     uint32_t limit = (uint32_t)(minHour - zero + 1) * (maxHour - zero);
     uint32_t floorT = (maxHour - zero) / THRESHOLD_FLOOR;
-    if (limit < floorT * floorT) limit = floorT * floorT;
+    limit = max(limit, floorT * floorT);
     uint32_t now   = measurement - zero;
     uint32_t dimmest = hourMin - zero;
 
@@ -80,7 +79,7 @@ bool updateDaylight(uint16_t measurement)
             isDay = false;
             darkStreak = 0;
         }
-    } else if (lastHourCount == LIGHT_MEASUREMENTS_PER_HOUR && dimmest * dimmest > limit) {
+    } else if (dimmest * dimmest > limit) {   // a full hour exists: hourlyCount > 0
         isDay = true;
     }
     return isDay;
